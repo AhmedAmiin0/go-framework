@@ -40,7 +40,7 @@ func FindMany[T any](ctx context.Context, keys any) ([]T, error) {
 //
 // Every column is written, including zero values, except a zero ID and zero
 // fields tagged db:",default", which let the database apply column defaults.
-// PostgreSQL and SQLite return the stored row via RETURNING *; MySQL and
+// PostgreSQL and SQLite return the stored row via RETURNING; MySQL and
 // MariaDB read it back by ID in a second query.
 //
 // If *T implements [CreatingHook], Creating runs inside a transaction with the
@@ -811,7 +811,7 @@ func (s *schema) insert(ctx context.Context, v reflect.Value, values db.Values) 
 		return s.insertDefaults(ctx, conn, v)
 	}
 	if returns(conn) {
-		return db.Table(s.table).InsertReturningInto(ctx, v.Addr().Interface(), values)
+		return db.Table(s.table).Select(s.columnNames...).InsertReturningInto(ctx, v.Addr().Interface(), values)
 	}
 
 	key, ok := values[s.key.Column]
@@ -823,14 +823,14 @@ func (s *schema) insert(ctx context.Context, v reflect.Value, values db.Values) 
 		return err
 	}
 
-	return db.Table(s.table).On(conn.Writer()).Where(s.key.Column, "=", key).FirstInto(ctx, v.Addr().Interface())
+	return db.Table(s.table).Select(s.columns...).On(conn.Writer()).Where(s.key.Column, "=", key).FirstInto(ctx, v.Addr().Interface())
 }
 
 // insertDefaults inserts a row whose columns all take their database defaults
 // and scans it into v.
 func (s *schema) insertDefaults(ctx context.Context, conn *db.DB, v reflect.Value) error {
 	if returns(conn) {
-		return conn.SelectOneInto(ctx, v.Addr().Interface(), "insert into "+quote(conn, s.table)+" default values returning *")
+		return conn.SelectOneInto(ctx, v.Addr().Interface(), "insert into "+quote(conn, s.table)+" default values returning "+s.quotedColumns(conn))
 	}
 	result, err := conn.Exec(ctx, "insert into "+quote(conn, s.table)+" () values ()")
 	if err != nil {
@@ -841,11 +841,11 @@ func (s *schema) insertDefaults(ctx context.Context, conn *db.DB, v reflect.Valu
 		return err
 	}
 
-	return db.Table(s.table).On(conn.Writer()).Where(s.key.Column, "=", key).FirstInto(ctx, v.Addr().Interface())
+	return db.Table(s.table).Select(s.columns...).On(conn.Writer()).Where(s.key.Column, "=", key).FirstInto(ctx, v.Addr().Interface())
 }
 
 // update sets values on the model's row and scans the returned columns of
-// the stored row into v. Nil returned means every column.
+// the stored row into v. Nil returned means every column of the model.
 func (s *schema) update(ctx context.Context, v reflect.Value, values db.Values, returned []string) error {
 	values, err := s.encrypting(values)
 	if err != nil {
@@ -854,9 +854,10 @@ func (s *schema) update(ctx context.Context, v reflect.Value, values db.Values, 
 
 	conn := db.From(ctx)
 	query := db.Table(s.table).On(conn.Writer()).Where(s.key.Column, "=", s.keyOf(v))
-	if returned != nil {
-		query = query.Select(returned...)
+	if returned == nil {
+		returned = s.columnNames
 	}
+	query = query.Select(returned...)
 	if returns(conn) {
 		return query.UpdateReturningInto(ctx, v.Addr().Interface(), values)
 	}
@@ -865,6 +866,15 @@ func (s *schema) update(ctx context.Context, v reflect.Value, values db.Values, 
 	}
 
 	return query.FirstInto(ctx, v.Addr().Interface())
+}
+
+func (s *schema) quotedColumns(conn *db.DB) string {
+	quoted := make([]string, len(s.columnNames))
+	for i, column := range s.columnNames {
+		quoted[i] = quote(conn, column)
+	}
+
+	return strings.Join(quoted, ", ")
 }
 
 // returns reports whether the database returns the rows a write changes.

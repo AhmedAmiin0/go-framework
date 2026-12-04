@@ -117,7 +117,13 @@ type schema struct {
 	name   string
 	table  string
 	fields []field
-	key    field
+	// columnNames are the model's unqualified column names in field order,
+	// clipped so append never mutates the shared backing array.
+	columnNames []string
+	// columns are the model's table-qualified column names in field order
+	// (such as "posts.id", "posts.title"), clipped for the same reason.
+	columns []string
+	key     field
 	// createdAt and updatedAt are the timestamp fields, or nil.
 	createdAt, updatedAt *field
 	relations            []*relation
@@ -283,6 +289,14 @@ func readSchema(t reflect.Type) *schema {
 	if s.key.Index == nil {
 		panic(fmt.Sprintf("model: a model's key is its ID field, but %s has no ID column", t))
 	}
+	s.columnNames = make([]string, len(s.fields))
+	s.columns = make([]string, len(s.fields))
+	for i, f := range s.fields {
+		s.columnNames[i] = f.Column
+		s.columns[i] = s.table + "." + f.Column
+	}
+	s.columnNames = slices.Clip(s.columnNames)
+	s.columns = slices.Clip(s.columns)
 	s.routeColumn = routeColumn(t, s)
 	if !isElement {
 		s.relations = relationsOf(t)

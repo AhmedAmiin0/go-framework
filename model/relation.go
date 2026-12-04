@@ -552,11 +552,12 @@ func scopeOf(t reflect.Type, s *schema, name string) (func(q *db.Query) *db.Quer
 // related table's, and the join row's when related holds one, as rowType
 // names them.
 func (r *relation) columns(parent, related *schema) []string {
-	columns := []string{related.table + ".*"}
+	columns := related.columns
 	if related.join == nil {
 		return columns
 	}
 	table := r.joinTable(parent, related)
+	columns = slices.Clone(columns)
 	for i, f := range related.join.fields {
 		columns = append(columns, table+"."+f.Column+" as laravel_join_"+strconv.Itoa(i))
 	}

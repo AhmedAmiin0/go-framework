@@ -655,3 +655,37 @@ func TestMorphDoesntHavePlansAntiJoinOnPostgres(t *testing.T) {
 		}
 	})
 }
+
+func TestMorphsKeepWorkingAfterAColumnIsAdded(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		conn, b := morphed(t, conn)
+		ctx := conn.Context(t.Context())
+
+		runChecks := func(phase string) {
+			t.Helper()
+
+			found, err := model.FindMorph[Commentable](ctx, "episode", b.intro.ID)
+			if err != nil {
+				t.Fatalf("%s FindMorph(episode): %v", phase, err)
+			}
+			if ep, ok := found.(*Episode); !ok || ep.Title != "Intro" {
+				t.Fatalf("%s FindMorph(episode) = %#v, want Intro", phase, found)
+			}
+
+			remarks, err := model.Query[Remark]().With("commentable").OrderBy("id").Get(ctx)
+			if err != nil || len(remarks) != 4 || remarks[0].Commentable == nil {
+				t.Fatalf("%s With(commentable) = (%d remarks, %v)", phase, len(remarks), err)
+			}
+		}
+
+		runChecks("before")
+
+		for _, table := range []string{"morphtest_episodes", "morphtest_videos", "morphtest_remarks"} {
+			if _, err := conn.Exec(ctx, "alter table "+table+" add column extra_note varchar(255) null"); err != nil {
+				t.Fatalf("alter table %s: %v", table, err)
+			}
+		}
+
+		runChecks("after")
+	})
+}

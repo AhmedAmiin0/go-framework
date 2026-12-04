@@ -56,7 +56,7 @@ func Query[T any]() *Builder[T] {
 func query[T any]() *Builder[T] {
 	s := schemaOf[T]()
 
-	return &Builder[T]{schema: s, query: db.Table(s.table).Select(s.table + ".*")}
+	return &Builder[T]{schema: s, query: db.Table(s.table).Select(s.columns...)}
 }
 
 // On returns a copy of the builder that runs its query and loads eager

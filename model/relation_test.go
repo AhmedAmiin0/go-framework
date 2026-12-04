@@ -2300,3 +2300,44 @@ func TestDoesntHaveAndHasCountPlanAntiJoinOnPostgres(t *testing.T) {
 		}
 	})
 }
+
+func TestRelationsKeepWorkingAfterAColumnIsAdded(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		b := related(t, conn)
+
+		runChecks := func(phase string) {
+			t.Helper()
+
+			users, err := model.Query[User]().
+				With("articles").
+				WithQuery("articles", func(q *model.Builder[Article]) *model.Builder[Article] {
+					return q.OrderBy("id").Limit(1)
+				}).
+				OrderBy("id").Get(ctx)
+			if err != nil || len(users) != 3 || len(users[0].Articles) != 1 {
+				t.Fatalf("%s With(limited articles) = (%d users, %v)", phase, len(users), err)
+			}
+
+			articles, err := model.Query[Article]().With("user", "taggings").OrderBy("id").Get(ctx)
+			if err != nil || len(articles) != 3 || articles[0].User == nil || len(articles[0].Taggings) != 2 {
+				t.Fatalf("%s With(user, taggings) = (%d articles, %v)", phase, len(articles), err)
+			}
+
+			related, err := model.Related[ArticleTag](&b.hello, "taggings").OrderBy("id").Get(ctx)
+			if err != nil || len(related) != 2 {
+				t.Fatalf("%s Related(taggings) = (%d rows, %v), want 2", phase, len(related), err)
+			}
+		}
+
+		runChecks("before")
+
+		for _, table := range []string{"modeltest_users", "modeltest_articles", "modeltest_tags", "article_tag"} {
+			if _, err := conn.Exec(ctx, "alter table "+table+" add column extra_note varchar(255) null"); err != nil {
+				t.Fatalf("alter table %s: %v", table, err)
+			}
+		}
+
+		runChecks("after")
+	})
+}
