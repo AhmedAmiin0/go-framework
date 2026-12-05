@@ -346,14 +346,16 @@ func (d *dispatcher) dispatch(r *web.Request) *web.Response {
 		if matched != nil {
 			return matched.handler(r)
 		}
-		if len(methods) > 0 {
-			return methodNotAllowed(r, methods, answersJSON(d.anyHost.mux, r.Request, methods))
-		}
+		// A public file is served before a route for another method turns
+		// the request away.
 		if res := d.file(r); res != nil {
 			return res
 		}
 		if res := d.assets.serve(r); res != nil {
 			return res
+		}
+		if len(methods) > 0 {
+			return methodNotAllowed(r, methods, answersJSON(d.anyHost.mux, r.Request, methods))
 		}
 		if matched, _ := find(d.anyHost.fallbacks, r.Request); matched != nil {
 			return matched.handler(r)
@@ -389,14 +391,14 @@ func (d *dispatcher) dispatch(r *web.Request) *web.Response {
 		}
 	}
 
-	if len(allowed) > 0 {
-		return methodNotAllowed(r, allowed, asJSON)
-	}
 	if res := d.file(r); res != nil {
 		return res
 	}
 	if res := d.assets.serve(r); res != nil {
 		return res
+	}
+	if len(allowed) > 0 {
+		return methodNotAllowed(r, allowed, asJSON)
 	}
 	for _, host := range hosts {
 		if matched, _ := find(host.fallbacks, r.Request); matched != nil {

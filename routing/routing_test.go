@@ -577,6 +577,39 @@ func TestStaticFilesAreServedAfterRoutesAndBeforeTheFallback(t *testing.T) {
 	client.Do(request).AssertSee("fallback")
 }
 
+func TestAPublicFileIsServedWhenOnlyAnotherMethodsRouteMatchesItsPath(t *testing.T) {
+	public := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(public, "uploads"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(public, "uploads", "a.png"), []byte("png bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// The dispatcher takes another path once a route has a domain.
+	for _, domain := range []string{"", "admin.example.com"} {
+		router := routing.New()
+		router.Static(public)
+		router.Delete("/uploads/{file}", say("deleted", "file"))
+		if domain != "" {
+			router.Domain(domain).Get("/", say("admin"))
+		}
+		handler, err := router.Handler()
+		if err != nil {
+			t.Fatal(err)
+		}
+		k := kernel(handler, router)
+		k.Public = public
+		client := webtest.New(t, k)
+
+		client.Get("/uploads/a.png").AssertOK().AssertSee("png bytes")
+		request, _ := http.NewRequest(http.MethodHead, "/uploads/a.png", nil)
+		client.Do(request).AssertOK()
+		client.Delete("/uploads/a.png").AssertSee("deleted file=a.png")
+		client.Get("/uploads/b.png").AssertStatus(http.StatusMethodNotAllowed).AssertHeader("Allow", "DELETE")
+	}
+}
+
 func TestStandardHandlersMountAsRoutes(t *testing.T) {
 	client := serve(t, func(route *routing.Router) {
 		route.Middleware(tag("outer")).Handle("/metrics", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

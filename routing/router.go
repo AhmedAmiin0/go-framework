@@ -26,9 +26,9 @@
 // so "%2e%2e" reaches your handler as ".."; open files named by wildcards with
 // [os.OpenInRoot].
 //
-// When a path matches registered routes for other methods, the router responds
-// with 405 Method Not Allowed and an Allow header listing the supported
-// methods. OPTIONS requests to that path receive 200 OK with the same Allow
+// When a path matches registered routes for other methods and no public file
+// (see [Router.Static]) answers it, the router responds with 405 Method Not
+// Allowed and an Allow header listing the supported methods. OPTIONS requests to that path receive 200 OK with the same Allow
 // header unless an explicit OPTIONS route handles it.
 //
 // Use [Channels] to authorize private and presence broadcast channel
@@ -233,8 +233,9 @@ func (rt *Router) Fallback(handler web.Handler) *Route {
 	return route
 }
 
-// Static configures dir as the public directory served for unmatched GET and
-// HEAD requests. Requests for a directory serve its index.html file.
+// Static configures dir as the public directory served for GET and HEAD
+// requests that no route accepts, even when routes for other methods match the
+// path. Requests for a directory serve its index.html file.
 func (rt *Router) Static(dir string) {
 	rt.table.static = dir
 }
