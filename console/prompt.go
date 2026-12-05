@@ -61,7 +61,8 @@ func Hint(text string) Option {
 
 // Searchable enables type-to-filter searching on interactive terminal menus
 // for [Console.Choice], [Console.MultiChoice], [Select], and [MultiSelect]. On
-// non-terminal input, users still answer by label or option number.
+// non-terminal input, users still answer by label or option number, and a
+// label that is a number wins over the position.
 func Searchable() Option {
 	return func(p *prompt) { p.searchable = true }
 }
@@ -313,7 +314,7 @@ func stringItems(choices []string) []Item[string] {
 //	}, console.Default(Staging))
 //
 // Pass values of type T to [Default] and [Validate]. Off a terminal or in
-// scripted tests, answers match an item's label or 1-based number. Select
+// scripted tests, answers match an item's label or else its 1-based number. Select
 // returns an error if a configured default is not among items, if no input is
 // available without a default, or if ctx is canceled.
 func (c *Console) Select[T comparable](ctx context.Context, question string, items []Item[T], options ...Option) (T, error) {
@@ -378,7 +379,7 @@ func (c *Console) Select[T comparable](ctx context.Context, question string, ite
 // returns their values in item order, displaying each item's Label and Hint.
 //
 // Pass values of type T to [Defaults] and [Validate]. Off a terminal or in
-// scripted tests, answers are comma-separated labels or 1-based numbers.
+// scripted tests, answers are comma-separated labels or else 1-based numbers.
 // MultiSelect returns an error if a configured default is not among items, if
 // no input is available without defaults, or if ctx is canceled.
 func (c *Console) MultiSelect[T comparable](ctx context.Context, question string, items []Item[T], options ...Option) ([]T, error) {
@@ -506,13 +507,32 @@ func (m *choices[T]) index(value T) int {
 }
 
 // find returns the index of the item an answer names, by its label or its
-// number in the list, or -1.
+// number in the list, or -1. As in Symfony, a label wins, so an answer of "1"
+// picks the item labeled "1" rather than the first item. The number wins when
+// the label isn't unique, or when the item at that number has a label it
+// shares, so every item can still be picked.
 func (m *choices[T]) find(answer string) int {
+	labeled := m.labeled(answer)
 	if n, err := strconv.Atoi(answer); err == nil && n >= 1 && n <= len(m.items) {
-		return n - 1
+		if labeled < 0 || m.labeled(m.lines[n-1].label) < 0 {
+			return n - 1
+		}
+	}
+	if labeled >= 0 {
+		return labeled
 	}
 
 	return slices.IndexFunc(m.lines, func(line item) bool { return line.label == answer })
+}
+
+// labeled returns the index of the only item labeled label, or -1.
+func (m *choices[T]) labeled(label string) int {
+	i := slices.IndexFunc(m.lines, func(line item) bool { return line.label == label })
+	if i < 0 || slices.ContainsFunc(m.lines[i+1:], func(line item) bool { return line.label == label }) {
+		return -1
+	}
+
+	return i
 }
 
 // accept returns the message to show when the items picked aren't

@@ -76,6 +76,35 @@ func TestChoiceTakesANameOrANumber(t *testing.T) {
 	}
 }
 
+func TestChoiceTakesALabelThatIsANumberBeforeAPosition(t *testing.T) {
+	c, _, _ := answering("1\n3\n1, 2\n")
+	replicas := []string{"0", "1", "2", "5"}
+
+	byLabel, err := c.Choice(t.Context(), "How many replicas?", replicas)
+	if err != nil || byLabel != "1" {
+		t.Errorf("Choice returned %q, %v, want the item labeled 1", byLabel, err)
+	}
+	byNumber, err := c.Choice(t.Context(), "How many replicas?", replicas)
+	if err != nil || byNumber != "2" {
+		t.Errorf("Choice returned %q, %v, want the third item, as no item is labeled 3", byNumber, err)
+	}
+	picked, err := c.MultiChoice(t.Context(), "How many replicas?", replicas)
+	if err != nil || strings.Join(picked, ",") != "1,2" {
+		t.Errorf("MultiChoice returned %q, %v, want the items labeled 1 and 2", picked, err)
+	}
+}
+
+func TestEveryItemCanBePickedWhenLabelsRepeat(t *testing.T) {
+	c, _, _ := answering("1\n2\n3\nAcme\n")
+	items := []console.Item[int]{{Value: 1, Label: "Acme"}, {Value: 2, Label: "3"}, {Value: 3, Label: "Acme"}}
+
+	for _, want := range []int{1, 2, 3, 1} {
+		if got, err := c.Select(t.Context(), "Which account?", items); err != nil || got != want {
+			t.Errorf("Select returned %v, %v, want %v", got, err, want)
+		}
+	}
+}
+
 type environment int
 
 const (
