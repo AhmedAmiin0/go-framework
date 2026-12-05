@@ -8,8 +8,11 @@
 //	locale, _ := r.Session().Value[string]("locale")
 //
 // Session payloads are encoded as JSON, so values read back with [Session.Get]
-// have their JSON types (numbers as float64, structs as maps). Use
-// [Session.Value] to decode a value back into a concrete Go type.
+// have their JSON types (numbers as float64, structs as maps), except that an
+// integer past 2^53 comes back as an int64, or a uint64 past the int64 range,
+// so it keeps every digit. JSON writes a whole float64 past 2^53 the same way,
+// so it comes back as an integer too. Use [Session.Value] to decode a value
+// back into a concrete Go type.
 //
 // Built-in [Store] implementations include [MemoryStore], [FileStore], and
 // [DatabaseStore].
@@ -20,8 +23,12 @@ import (
 	"crypto/rand"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
+	"math"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 
 	"go.laravel.com/internal/dot"
@@ -38,6 +45,34 @@ const (
 // lenient replaces text that isn't UTF-8, which any client can send, rather
 // than failing to encode it.
 var lenient = jsontext.AllowInvalidUTF8(true)
+
+// exactIntegers decodes an integer past 2^53, which a float64 would round, as
+// an int64, or as a uint64 past the int64 range, as request input does. Other
+// numbers decode as float64.
+var exactIntegers = json.WithUnmarshalers(json.UnmarshalFromFunc(func(dec *jsontext.Decoder, value *any) error {
+	if dec.PeekKind() != '0' {
+		return errors.ErrUnsupported
+	}
+	raw, err := dec.ReadValue()
+	if err != nil {
+		return err
+	}
+	text := string(raw)
+	// Only an integer of 16 digits or more can be past 2^53.
+	if len(text) > 15 && !strings.ContainsAny(text, ".eE") {
+		if integer, err := strconv.ParseInt(text, 10, 64); err == nil && (integer > 1<<53 || integer < -1<<53) {
+			*value = integer
+			return nil
+		}
+		if unsigned, err := strconv.ParseUint(text, 10, 64); err == nil && unsigned > math.MaxInt64 {
+			*value = unsigned
+			return nil
+		}
+	}
+	*value, err = strconv.ParseFloat(text, 64)
+
+	return err
+}))
 
 // Session holds one visitor's session data, flash values, and CSRF token. Keys
 // support dot notation, so "cart.items" addresses the "items" key inside a
@@ -77,7 +112,7 @@ func New(id string, encoded []byte) *Session {
 	}
 
 	s := &Session{id: id}
-	if json.Unmarshal(encoded, &s.payload) != nil {
+	if json.Unmarshal(encoded, &s.payload, exactIntegers) != nil {
 		s.payload = payload{}
 	}
 	if s.payload.Data == nil {
@@ -182,7 +217,7 @@ func decodeValue[T any](value any) (T, bool) {
 	// The session holds only JSON values, so encoding one can't fail.
 	encoded, _ := json.Marshal(value)
 	var typed T
-	if err := json.Unmarshal(encoded, &typed); err != nil {
+	if err := json.Unmarshal(encoded, &typed, exactIntegers); err != nil {
 		return zero, false
 	}
 
@@ -225,7 +260,7 @@ func jsonCopy(value any) any {
 	}
 
 	var decoded any
-	json.Unmarshal(encoded, &decoded)
+	json.Unmarshal(encoded, &decoded, exactIntegers)
 
 	return decoded
 }

@@ -2,6 +2,7 @@ package session_test
 
 import (
 	"context"
+	"math"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -44,6 +45,47 @@ func TestValueConvertsStoredJSONTypes(t *testing.T) {
 	}
 	if _, ok := s.Value[string]("missing"); ok {
 		t.Error("Value of a missing key should report false")
+	}
+}
+
+func TestIntegersPastTwoToTheFiftyThreeKeepEveryDigit(t *testing.T) {
+	type tenant struct {
+		ID int64 `json:"id"`
+	}
+	const id = int64(1<<53 + 1)
+	stored := session.New("", nil)
+	stored.Put("tenant_id", id)
+	stored.Put("negative", -id)
+	stored.Put("unsigned", uint64(math.MaxUint64))
+	stored.Put("tenant", tenant{ID: id})
+	stored.Put("count", 7)
+
+	// The values read back the same within the request and after a store
+	// saves the session.
+	for name, s := range map[string]*session.Session{"put": stored, "loaded": session.New(stored.ID(), stored.Encode())} {
+		if got, ok := s.Value[int64]("tenant_id"); !ok || got != id {
+			t.Errorf("%s: Value[int64] = %d, %v, want %d", name, got, ok, id)
+		}
+		if got, ok := s.Value[int64]("negative"); !ok || got != -id {
+			t.Errorf("%s: Value[int64] = %d, %v, want %d", name, got, ok, -id)
+		}
+		if got, ok := s.Value[uint64]("unsigned"); !ok || got != math.MaxUint64 {
+			t.Errorf("%s: Value[uint64] = %d, %v, want %d", name, got, ok, uint64(math.MaxUint64))
+		}
+		if got, ok := s.Value[tenant]("tenant"); !ok || got.ID != id {
+			t.Errorf("%s: Value[tenant] = %+v, %v, want ID %d", name, got, ok, id)
+		}
+		if got := s.Get("tenant_id"); got != id {
+			t.Errorf("%s: Get = %#v, want int64 %d", name, got, id)
+		}
+		if got, ok := s.Value[struct {
+			ID any `json:"id"`
+		}]("tenant"); !ok || got.ID != id {
+			t.Errorf("%s: Value into an any field = %#v, %v, want int64 %d", name, got.ID, ok, id)
+		}
+		if got := s.Get("count"); got != 7.0 {
+			t.Errorf("%s: Get = %#v, want float64 7, as JSON decodes it", name, got)
+		}
 	}
 }
 
